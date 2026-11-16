@@ -1,0 +1,29 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1 class="h3 mb-3">Dashboard</h1>
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg"><div class="card stat"><div class="card-body"><div class="text-muted small">Pelanggan</div><div class="fs-3 fw-bold">{{ stats.customers }}</div></div></div></div>
+  <div class="col-6 col-lg"><div class="card stat"><div class="card-body"><div class="text-muted small">Produk</div><div class="fs-3 fw-bold">{{ stats.products }}</div></div></div></div>
+  <div class="col-6 col-lg"><div class="card stat"><div class="card-body"><div class="text-muted small">Pesanan</div><div class="fs-3 fw-bold">{{ stats.orders }}</div></div></div></div>
+  <div class="col-6 col-lg"><div class="card stat"><div class="card-body"><div class="text-muted small">Pendapatan</div><div class="fs-5 fw-bold">{{ stats.revenue|rp }}</div></div></div></div>
+  <div class="col-12 col-lg"><div class="card stat"><div class="card-body"><div class="text-muted small">Stok menipis (&le; 5)</div><div class="fs-3 fw-bold">{{ stats.low_stock }}</div></div></div></div>
+</div>
+<div class="row g-4">
+  <div class="col-lg-6">
+    <h2 class="h5">Pesanan terbaru</h2>
+    <div class="table-responsive"><table class="table table-sm bg-white">
+      <thead><tr><th>#</th><th>Pelanggan</th><th>Total</th><th>Status</th></tr></thead>
+      <tbody>{% for o in recent_orders %}<tr><td>{{ o.id }}</td><td>{{ o.customer }}</td><td>{{ o.total|rp }}</td><td>{{ o.status }}</td></tr>
+      {% else %}<tr><td colspan="4" class="text-muted">Belum ada pesanan.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="col-lg-6">
+    <h2 class="h5">Peringatan keamanan terbaru</h2>
+    <div class="table-responsive"><table class="table table-sm bg-white">
+      <thead><tr><th>Waktu</th><th>Aksi</th><th>IP</th></tr></thead>
+      <tbody>{% for a in alerts %}<tr><td>{{ a.created_at|tgl }}</td><td>{{ a.action }}</td><td>{{ a.ip }}</td></tr>
+      {% else %}<tr><td colspan="3" class="text-muted">Tidak ada peringatan.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</div>
+{% endblock %}

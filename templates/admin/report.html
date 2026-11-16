@@ -1,0 +1,23 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1 class="h3 mb-3">Laporan penjualan</h1>
+<p class="text-muted">Pesanan yang dibatalkan tidak dihitung. Total keseluruhan: <strong>{{ totals.orders }}</strong> pesanan, <strong>{{ totals.revenue|rp }}</strong>.</p>
+<div class="row g-4">
+  <div class="col-lg-6">
+    <h2 class="h5">Penjualan harian (30 hari terakhir)</h2>
+    <div class="table-responsive"><table class="table table-sm bg-white">
+      <thead><tr><th>Tanggal</th><th>Pesanan</th><th>Pendapatan</th></tr></thead>
+      <tbody>{% for d in daily %}<tr><td>{{ d.day }}</td><td>{{ d.orders }}</td><td>{{ d.revenue|rp }}</td></tr>
+      {% else %}<tr><td colspan="3" class="text-muted">Belum ada data.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <div class="col-lg-6">
+    <h2 class="h5">10 produk terlaris</h2>
+    <div class="table-responsive"><table class="table table-sm bg-white">
+      <thead><tr><th>Produk</th><th>Terjual</th><th>Pendapatan</th></tr></thead>
+      <tbody>{% for t in top %}<tr><td>{{ t.product_name }}</td><td>{{ t.qty }}</td><td>{{ t.revenue|rp }}</td></tr>
+      {% else %}<tr><td colspan="3" class="text-muted">Belum ada data.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+</div>
+{% endblock %}

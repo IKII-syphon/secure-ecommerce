@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<ul class="nav nav-pills admin-nav mb-4 flex-wrap">
+  {% set items = [('admin_dashboard','Dashboard'),('admin_products','Produk'),('admin_categories','Kategori'),('admin_customers','Pelanggan'),('admin_orders','Pesanan'),('admin_report','Laporan'),('admin_logs','Log aktivitas')] %}
+  {% for ep, label in items %}
+    <li class="nav-item"><a class="nav-link {% if request.endpoint == ep %}active{% endif %}" href="{{ url_for(ep) }}">{{ label }}</a></li>
+  {% endfor %}
+</ul>
+{% block admin %}{% endblock %}
+{% endblock %}

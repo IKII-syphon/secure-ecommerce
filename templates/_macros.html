@@ -1,0 +1,16 @@
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+
+{% macro product_card(p) %}
+<div class="card product-card h-100 shadow-sm">
+  <a href="{{ url_for('product_detail', pid=p.id) }}">
+    {% if p.image_url %}<img class="product-img" src="{{ p.image_url }}" alt="{{ p.name }}" loading="lazy">
+    {% else %}<div class="img-ph">Tanpa gambar</div>{% endif %}
+  </a>
+  <div class="card-body d-flex flex-column">
+    <span class="badge bg-light text-secondary align-self-start mb-2">{{ p.category_name or 'Umum' }}</span>
+    <h3 class="h6 card-title">{{ p.name }}</h3>
+    <p class="fw-bold text-brand mt-auto mb-2">{{ p.price|rp }}</p>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('product_detail', pid=p.id) }}">Lihat detail</a>
+  </div>
+</div>
+{% endmacro %}

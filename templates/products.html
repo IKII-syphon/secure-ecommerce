@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card %}
+{% block title %}Katalog{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Katalog produk</h1>
+<form class="row g-2 mb-4" method="get" action="{{ url_for('products') }}">
+  <div class="col-12 col-md-6"><input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Cari nama atau deskripsi" maxlength="100"></div>
+  <div class="col-8 col-md-4">
+    <select class="form-select" name="category" aria-label="Kategori">
+      <option value="">Semua kategori</option>
+      {% for c in categories %}<option value="{{ c.id }}" {% if c.id == category_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-4 col-md-2 d-grid"><button class="btn btn-primary" type="submit">Terapkan</button></div>
+</form>
+<div class="row g-3">
+  {% for p in items %}
+    <div class="col-6 col-md-4 col-lg-3">{{ product_card(p) }}</div>
+  {% else %}
+    <p class="text-muted">Tidak ada produk yang cocok.</p>
+  {% endfor %}
+</div>
+{% endblock %}

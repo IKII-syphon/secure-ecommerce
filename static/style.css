@@ -1,0 +1,15 @@
+:root { --brand: #1d4ed8; --brand-dark: #1e3a8a; --gray-bg: #f3f4f6; }
+body { background: var(--gray-bg); }
+.bg-brand { background: var(--brand-dark); }
+.text-brand { color: var(--brand); }
+.hero { background: linear-gradient(135deg, var(--brand-dark), var(--brand) 60%, #3b82f6); }
+.product-card { border: 0; transition: transform .15s ease, box-shadow .15s ease; }
+.product-card:hover { transform: translateY(-3px); box-shadow: 0 .5rem 1rem rgba(30, 58, 138, .15) !important; }
+.product-img, .img-ph { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-top-left-radius: .375rem; border-top-right-radius: .375rem; }
+.img-ph { display: flex; align-items: center; justify-content: center; background: #e5e7eb; color: #6b7280; font-size: .9rem; }
+.img-ph-lg { aspect-ratio: 1 / 1; }
+.admin-nav .nav-link { color: var(--brand-dark); }
+.admin-nav .nav-link.active { background: var(--brand); color: #fff; }
+.stat { border: 0; border-left: 4px solid var(--brand); box-shadow: 0 .125rem .25rem rgba(0, 0, 0, .06); }
+.btn-primary { background: var(--brand); border-color: var(--brand); }
+.btn-primary:hover { background: var(--brand-dark); border-color: var(--brand-dark); }

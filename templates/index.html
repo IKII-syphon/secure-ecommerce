@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card %}
+{% block content %}
+<section class="hero text-white rounded-4 p-4 p-md-5 mb-4">
+  <h1 class="display-6 fw-bold">Belanja aman, cepat, dan terpercaya</h1>
+  <p class="lead mb-3">Katalog produk pilihan dengan checkout sederhana. Semua pembayaran di sini hanya simulasi.</p>
+  <a class="btn btn-light btn-lg" href="{{ url_for('products') }}">Lihat katalog</a>
+</section>
+<h2 class="h4 mb-3">Produk terbaru</h2>
+<div class="row g-3">
+  {% for p in featured %}
+    <div class="col-6 col-md-4 col-lg-3">{{ product_card(p) }}</div>
+  {% else %}
+    <p class="text-muted">Belum ada produk.</p>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Riwayat pesanan{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Riwayat pembelian</h1>
+{% for o in orders %}
+<div class="card mb-3"><div class="card-body">
+  <div class="d-flex flex-wrap justify-content-between gap-2">
+    <strong>Pesanan #{{ o.id }}</strong>
+    <span class="text-muted small">{{ o.created_at|tgl }}</span>
+  </div>
+  <div class="mb-2"><span class="badge bg-primary">{{ o.status }}</span> <span class="badge bg-light text-secondary">{{ methods.get(o.payment_method, o.payment_method) }} &middot; {{ o.payment_status }}</span></div>
+  <ul class="mb-2">
+    {% for it in by_order.get(o.id, []) %}<li>{{ it.product_name }} &times; {{ it.quantity }} ({{ it.unit_price|rp }})</li>{% endfor %}
+  </ul>
+  <div class="small text-muted">Dikirim ke: {{ o.shipping_address }}</div>
+  <div class="fw-bold mt-1">Total: {{ o.total|rp }}</div>
+</div></div>
+{% else %}
+<p class="text-muted">Belum ada pesanan. <a href="{{ url_for('products') }}">Mulai belanja</a></p>
+{% endfor %}
+{% endblock %}

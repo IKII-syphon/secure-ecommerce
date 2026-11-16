@@ -1,0 +1,21 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">Log aktivitas</h1>
+  <form method="get" class="d-flex gap-2">
+    <select class="form-select form-select-sm" name="action" aria-label="Filter aksi">
+      <option value="">Semua aksi</option>
+      {% for a in actions %}<option value="{{ a }}" {% if a == current %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-outline-primary btn-sm" type="submit">Filter</button>
+  </form>
+</div>
+<div class="table-responsive"><table class="table table-sm bg-white">
+  <thead><tr><th>Waktu</th><th>Aksi</th><th>Pengguna</th><th>IP</th><th>Detail</th></tr></thead>
+  <tbody>
+  {% for l in rows %}
+    <tr><td class="text-nowrap">{{ l.created_at|tgl }}</td><td>{{ l.action }}</td><td>{{ l.user_email or '-' }}</td><td>{{ l.ip }}</td><td class="small">{{ l.detail }}</td></tr>
+  {% else %}<tr><td colspan="5" class="text-muted">Belum ada log.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends "admin/base.html" %}
+{% from "_macros.html" import csrf %}
+{% block admin %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Produk</h1>
+  <a class="btn btn-primary" href="{{ url_for('admin_product_new') }}">Tambah produk</a>
+</div>
+<div class="table-responsive"><table class="table table-sm align-middle bg-white">
+  <thead><tr><th>ID</th><th>Nama</th><th>Kategori</th><th>Harga</th><th>Stok</th><th></th></tr></thead>
+  <tbody>
+  {% for p in rows %}
+    <tr><td>{{ p.id }}</td><td>{{ p.name }}</td><td>{{ p.category_name or '-' }}</td><td>{{ p.price|rp }}</td><td>{{ p.stock }}</td>
+      <td class="text-end text-nowrap">
+        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('admin_product_edit', pid=p.id) }}">Edit</a>
+        <form class="d-inline" method="post" action="{{ url_for('admin_product_delete', pid=p.id) }}" data-confirm="Hapus produk ini?">{{ csrf() }}<button class="btn btn-outline-danger btn-sm" type="submit">Hapus</button></form>
+      </td></tr>
+  {% else %}<tr><td colspan="6" class="text-muted">Belum ada produk.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

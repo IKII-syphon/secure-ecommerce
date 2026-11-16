@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Checkout{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Checkout</h1>
+{% if errors %}<div class="alert alert-danger"><ul class="mb-0">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="row g-4">
+  <div class="col-lg-7">
+    <form method="post">
+      {{ csrf() }}
+      <div class="mb-3"><label class="form-label" for="address">Alamat pengiriman</label>
+        <textarea class="form-control" id="address" name="address" rows="3" maxlength="500" required>{{ address }}</textarea></div>
+      <fieldset class="mb-3"><legend class="form-label fs-6">Metode pembayaran (simulasi)</legend>
+        {% for key, label in methods.items() %}
+        <div class="form-check"><input class="form-check-input" type="radio" name="payment_method" id="pm-{{ key }}" value="{{ key }}" {% if loop.first %}checked{% endif %}><label class="form-check-label" for="pm-{{ key }}">{{ label }}</label></div>
+        {% endfor %}
+      </fieldset>
+      <div class="alert alert-info small">Ini pembayaran simulasi. Jangan memasukkan nomor kartu atau data pembayaran asli, sistem ini tidak memintanya dan tidak menyimpannya.</div>
+      <button class="btn btn-primary" type="submit">Buat pesanan</button>
+    </form>
+  </div>
+  <div class="col-lg-5">
+    <div class="card"><div class="card-body">
+      <h2 class="h6">Ringkasan</h2>
+      <ul class="list-unstyled mb-2">{% for r in rows %}<li class="d-flex justify-content-between"><span>{{ r.name }} &times; {{ r.quantity }}</span><span>{{ r.subtotal|rp }}</span></li>{% endfor %}</ul>
+      <hr><div class="d-flex justify-content-between fw-bold"><span>Total</span><span>{{ total|rp }}</span></div>
+    </div></div>
+  </div>
+</div>
+{% endblock %}

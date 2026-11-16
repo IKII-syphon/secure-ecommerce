@@ -1,0 +1,15 @@
+{% extends "admin/base.html" %}
+{% from "_macros.html" import csrf %}
+{% block admin %}
+<h1 class="h3 mb-3">Pelanggan</h1>
+<div class="table-responsive"><table class="table table-sm align-middle bg-white">
+  <thead><tr><th>Nama</th><th>Email</th><th>Bergabung</th><th>Pesanan</th><th>Total belanja</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for u in rows %}
+    <tr><td>{{ u.name }}</td><td>{{ u.email }}</td><td>{{ u.created_at|tgl }}</td><td>{{ u.order_count }}</td><td>{{ u.spent|rp }}</td>
+      <td>{% if u.is_active %}<span class="badge bg-success">aktif</span>{% else %}<span class="badge bg-secondary">nonaktif</span>{% endif %}</td>
+      <td class="text-end"><form method="post" action="{{ url_for('admin_customer_toggle', uid=u.id) }}">{{ csrf() }}<button class="btn btn-outline-secondary btn-sm" type="submit">{{ 'Nonaktifkan' if u.is_active else 'Aktifkan' }}</button></form></td></tr>
+  {% else %}<tr><td colspan="7" class="text-muted">Belum ada pelanggan.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

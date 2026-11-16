@@ -1,0 +1,29 @@
+{% extends "admin/base.html" %}
+{% from "_macros.html" import csrf %}
+{% block admin %}
+<h1 class="h3 mb-3">Kategori</h1>
+<form class="row g-2 mb-4" method="post" action="{{ url_for('admin_category_add') }}">
+  {{ csrf() }}
+  <div class="col-8 col-md-5"><input class="form-control" name="name" placeholder="Nama kategori baru" maxlength="100" required aria-label="Nama kategori baru"></div>
+  <div class="col-auto"><button class="btn btn-primary" type="submit">Tambah</button></div>
+</form>
+<div class="table-responsive"><table class="table align-middle bg-white">
+  <thead><tr><th>Nama</th><th>Jumlah produk</th><th></th></tr></thead>
+  <tbody>
+  {% for c in rows %}
+    <tr>
+      <td>
+        <form class="d-flex gap-2" method="post" action="{{ url_for('admin_category_edit', cid=c.id) }}">
+          {{ csrf() }}<input class="form-control form-control-sm" name="name" value="{{ c.name }}" maxlength="100" required aria-label="Nama kategori">
+          <button class="btn btn-outline-primary btn-sm" type="submit">Simpan</button>
+        </form>
+      </td>
+      <td>{{ c.product_count }}</td>
+      <td class="text-end">
+        <form method="post" action="{{ url_for('admin_category_delete', cid=c.id) }}" data-confirm="Hapus kategori ini? Produknya menjadi tanpa kategori.">{{ csrf() }}<button class="btn btn-outline-danger btn-sm" type="submit">Hapus</button></form>
+      </td>
+    </tr>
+  {% else %}<tr><td colspan="3" class="text-muted">Belum ada kategori.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

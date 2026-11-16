@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}{{ p.name }}{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ol class="breadcrumb">
+  <li class="breadcrumb-item"><a href="{{ url_for('products') }}">Produk</a></li>
+  <li class="breadcrumb-item active" aria-current="page">{{ p.name }}</li>
+</ol></nav>
+<div class="row g-4">
+  <div class="col-md-5">
+    {% if p.image_url %}<img class="img-fluid rounded-3 w-100" src="{{ p.image_url }}" alt="{{ p.name }}">
+    {% else %}<div class="img-ph img-ph-lg rounded-3">Tanpa gambar</div>{% endif %}
+  </div>
+  <div class="col-md-7">
+    <span class="badge bg-light text-secondary mb-2">{{ p.category_name or 'Umum' }}</span>
+    <h1 class="h3">{{ p.name }}</h1>
+    <p class="fs-3 fw-bold text-brand">{{ p.price|rp }}</p>
+    <p class="text-muted">{{ p.description }}</p>
+    <p>Stok: <strong>{{ p.stock }}</strong></p>
+    {% if p.stock > 0 %}
+      {% if g.user %}
+      <form class="row g-2 align-items-end" method="post" action="{{ url_for('cart_add', pid=p.id) }}">
+        {{ csrf() }}
+        <div class="col-4 col-sm-3"><label class="form-label" for="qty">Jumlah</label>
+          <input id="qty" class="form-control" type="number" name="quantity" value="1" min="1" max="{{ [p.stock, 99]|min }}" required></div>
+        <div class="col-auto"><button class="btn btn-primary" type="submit">Tambah ke keranjang</button></div>
+      </form>
+      {% else %}
+        <a class="btn btn-primary" href="{{ url_for('login', next=request.path) }}">Masuk untuk membeli</a>
+      {% endif %}
+    {% else %}
+      <span class="badge bg-secondary fs-6">Stok habis</span>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
