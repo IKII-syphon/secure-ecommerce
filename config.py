@@ -4,6 +4,8 @@ import os
 class Config:
     # Semua rahasia dibaca dari environment variable, tidak ada di source code.
     SECRET_KEY = os.environ["SECRET_KEY"]
+    if len(SECRET_KEY) < 32:
+        raise RuntimeError("SECRET_KEY minimal 32 karakter")
     DATABASE_URL = os.environ["DATABASE_URL"]
 
     SESSION_COOKIE_HTTPONLY = True

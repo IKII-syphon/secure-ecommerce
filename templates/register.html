@@ -10,7 +10,7 @@
       {{ csrf() }}
       <div class="mb-3"><label class="form-label" for="name">Nama lengkap</label><input class="form-control" id="name" name="name" value="{{ form.name }}" maxlength="100" required></div>
       <div class="mb-3"><label class="form-label" for="email">Email</label><input class="form-control" id="email" type="email" name="email" value="{{ form.email }}" maxlength="255" required></div>
-      <div class="mb-3"><label class="form-label" for="password">Password</label><input class="form-control" id="password" type="password" name="password" autocomplete="new-password" required><div class="form-text">Minimal 8 karakter, mengandung huruf dan angka.</div></div>
+      <div class="mb-3"><label class="form-label" for="password">Password</label><input class="form-control" id="password" type="password" name="password" autocomplete="new-password" required><div class="form-text">Minimal 12 karakter, mengandung huruf dan angka.</div></div>
       <div class="mb-3"><label class="form-label" for="confirm">Ulangi password</label><input class="form-control" id="confirm" type="password" name="confirm" autocomplete="new-password" required></div>
       <div class="d-grid"><button class="btn btn-primary" type="submit">Daftar</button></div>
     </form>

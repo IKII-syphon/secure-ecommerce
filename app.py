@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import re
 from decimal import Decimal, InvalidOperation
@@ -34,6 +35,7 @@ PAYMENT_METHODS = {
 }
 DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12))
 MAX_FAILED_LOGINS = 5
+MAX_FAILED_PER_EMAIL = 10
 
 
 # ---------------------------------------------------------------- helpers
@@ -81,10 +83,15 @@ def check_password(password, stored_hash):
         return False
 
 
+def pw_fingerprint(stored_hash):
+    """Sidik jari hash password; dipakai untuk mencabut sesi lama saat password diganti."""
+    return hashlib.sha256(stored_hash.encode()).hexdigest()[:16]
+
+
 def password_errors(password):
     errors = []
-    if len(password) < 8:
-        errors.append("Password minimal 8 karakter.")
+    if len(password) < 12:
+        errors.append("Password minimal 12 karakter.")
     if len(password.encode()) > 72:
         errors.append("Password maksimal 72 byte.")
     if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
@@ -174,9 +181,13 @@ def load_user():
         return
     uid = session.get("user_id")
     if uid:
-        user = db.query("SELECT id, name, email, role, is_active FROM users WHERE id = %s",
-                        (uid,), one=True)
-        if user and user["is_active"]:
+        user = db.query(
+            "SELECT id, name, email, role, is_active, password_hash FROM users WHERE id = %s",
+            (uid,), one=True)
+        if (user and user["is_active"]
+                and session.get("pwv") == pw_fingerprint(user["password_hash"])):
+            user = dict(user)
+            user.pop("password_hash")
             g.user = user
         else:
             session.clear()
@@ -299,11 +310,13 @@ def login():
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()[:255]
         password = request.form.get("password", "")
-        failed = db.query(
-            "SELECT COUNT(*) AS n FROM activity_logs WHERE action = 'login_failed' "
-            "AND ip = %s AND created_at > now() - interval '15 minutes'",
-            (request.remote_addr,), one=True)["n"]
-        if failed >= MAX_FAILED_LOGINS:
+        counts = db.query(
+            "SELECT COUNT(*) FILTER (WHERE ip = %s) AS by_ip, "
+            "COUNT(*) FILTER (WHERE detail = %s) AS by_email "
+            "FROM activity_logs WHERE action = 'login_failed' "
+            "AND created_at > now() - interval '15 minutes'",
+            (request.remote_addr, email), one=True)
+        if counts["by_ip"] >= MAX_FAILED_LOGINS or counts["by_email"] >= MAX_FAILED_PER_EMAIL:
             log_activity("login_blocked", email)
             return render_template("login.html", error="Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.",
                                    email=email), 429
@@ -313,6 +326,7 @@ def login():
         if ok and user["is_active"]:
             session.clear()
             session["user_id"] = user["id"]
+            session["pwv"] = pw_fingerprint(user["password_hash"])
             session.permanent = True
             log_activity("login_success", email, user_id=user["id"])
             default = url_for("admin_dashboard") if user["role"] == "admin" else url_for("index")
@@ -350,8 +364,10 @@ def profile():
             errors += password_errors(new)
         if not errors:
             if new:
+                new_hash = hash_password(new)
                 db.execute("UPDATE users SET name = %s, password_hash = %s WHERE id = %s",
-                           (name, hash_password(new), g.user["id"]))
+                           (name, new_hash, g.user["id"]))
+                session["pwv"] = pw_fingerprint(new_hash)
                 log_activity("password_changed", g.user["email"])
             else:
                 db.execute("UPDATE users SET name = %s WHERE id = %s", (name, g.user["id"]))
