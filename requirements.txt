@@ -3,3 +3,6 @@ Flask-WTF==1.2.2
 psycopg2-binary==2.9.10
 bcrypt==4.2.1
 gunicorn==23.0.0
+pyotp==2.9.0
+qrcode==8.0
+cryptography==44.0.3

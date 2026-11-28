@@ -1,14 +1,21 @@
 import hashlib
+import hmac
+import io
 import logging
 import re
+import time
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 import bcrypt
 import psycopg2
 import psycopg2.errors
-from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
-                   request, session, url_for)
+import pyotp
+import qrcode
+import qrcode.image.svg
+from cryptography.fernet import Fernet, InvalidToken
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect,
+                   render_template, request, session, url_for)
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -22,6 +29,8 @@ app.config.from_object(Config)
 # jadi satu hop X-Forwarded-* boleh dipercaya.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 csrf = CSRFProtect(app)
+# Kunci enkripsi rahasia TOTP (Fernet). Salah format = aplikasi gagal start (fail fast).
+fernet = Fernet(app.config["MFA_ENC_KEY"].encode())
 app.teardown_appcontext(db.close_db)
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -36,6 +45,8 @@ PAYMENT_METHODS = {
 DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12))
 MAX_FAILED_LOGINS = 5
 MAX_FAILED_PER_EMAIL = 10
+MFA_PENDING_SECONDS = 300
+MFA_MAX_FAILED_PER_EMAIL = 5
 
 
 # ---------------------------------------------------------------- helpers
@@ -99,6 +110,66 @@ def password_errors(password):
     return errors
 
 
+# ------------------------------------------------------------ MFA (TOTP)
+def encrypt_secret(secret):
+    return fernet.encrypt(secret.encode()).decode()
+
+
+def decrypt_secret(token):
+    return fernet.decrypt(token.encode()).decode()
+
+
+def check_totp(secret, code, last_step):
+    """Kembalikan nomor langkah TOTP yang valid dan belum pernah dipakai, atau None.
+
+    Toleransi satu langkah (30 detik) ke belakang dan ke depan untuk selisih jam.
+    Langkah yang sudah dipakai ditolak (anti replay)."""
+    code = re.sub(r"\s", "", code or "")
+    if not re.fullmatch(r"\d{6}", code):
+        return None
+    totp = pyotp.TOTP(secret)
+    now_step = int(time.time()) // 30
+    for step in (now_step - 1, now_step, now_step + 1):
+        if step > last_step and hmac.compare_digest(totp.generate_otp(step), code):
+            return step
+    return None
+
+
+def mfa_blocked(email):
+    c = db.query(
+        "SELECT COUNT(*) FILTER (WHERE ip = %s) AS by_ip, "
+        "COUNT(*) FILTER (WHERE detail = %s) AS by_email "
+        "FROM activity_logs WHERE action = 'mfa_failed' "
+        "AND created_at > now() - interval '15 minutes'",
+        (request.remote_addr, email), one=True)
+    return c["by_ip"] >= MAX_FAILED_LOGINS or c["by_email"] >= MFA_MAX_FAILED_PER_EMAIL
+
+
+def mfa_pending_user():
+    """Admin yang sudah lolos password tapi belum lolos kode MFA (berlaku 5 menit)."""
+    uid, started = session.get("mfa_uid"), session.get("mfa_ts")
+    if not uid or not started or time.time() - started > MFA_PENDING_SECONDS:
+        return None
+    user = db.query(
+        "SELECT id, name, email, role, is_active, password_hash, totp_secret, "
+        "totp_enabled, totp_last_step FROM users "
+        "WHERE id = %s AND role = 'admin' AND is_active", (uid,), one=True)
+    if user and session.get("mfa_pwv") == pw_fingerprint(user["password_hash"]):
+        return user
+    return None
+
+
+def complete_login(user):
+    """Buat sesi penuh setelah password dan kode MFA sama-sama benar."""
+    next_url = session.get("mfa_next")
+    session.clear()
+    session["user_id"] = user["id"]
+    session["pwv"] = pw_fingerprint(user["password_hash"])
+    session["mfa_ok"] = True
+    session.permanent = True
+    return next_url
+
+
 def parse_int(value, lo, hi, default=None):
     try:
         n = int(value)
@@ -145,6 +216,10 @@ def admin_required(view):
         if g.user["role"] != "admin":
             log_activity("unauthorized_admin_access", request.path)
             abort(403)
+        if session.get("mfa_ok") is not True:
+            log_activity("admin_without_mfa", request.path)
+            session.clear()
+            return redirect(url_for("login", next=request.path))
         return view(*args, **kwargs)
     return wrapped
 
@@ -185,7 +260,8 @@ def load_user():
             "SELECT id, name, email, role, is_active, password_hash FROM users WHERE id = %s",
             (uid,), one=True)
         if (user and user["is_active"]
-                and session.get("pwv") == pw_fingerprint(user["password_hash"])):
+                and session.get("pwv") == pw_fingerprint(user["password_hash"])
+                and (user["role"] != "admin" or session.get("mfa_ok") is True)):
             user = dict(user)
             user.pop("password_hash")
             g.user = user
@@ -216,6 +292,8 @@ def security_headers(resp):
         "script-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'")
     if app.config["SESSION_COOKIE_SECURE"]:
         resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    if request.endpoint != "static":
+        resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
@@ -324,13 +402,23 @@ def login():
                         (email,), one=True)
         ok = check_password(password, user["password_hash"] if user else None)
         if ok and user["is_active"]:
+            next_url = safe_next(request.args.get("next"))
+            if user["role"] == "admin":
+                # Admin wajib lolos MFA; sesi penuh baru dibuat setelah kode benar.
+                session.clear()
+                session["mfa_uid"] = user["id"]
+                session["mfa_ts"] = time.time()
+                session["mfa_pwv"] = pw_fingerprint(user["password_hash"])
+                session["mfa_next"] = next_url
+                session.permanent = True
+                log_activity("login_password_ok", email, user_id=user["id"])
+                return redirect(url_for("mfa_verify"))
             session.clear()
             session["user_id"] = user["id"]
             session["pwv"] = pw_fingerprint(user["password_hash"])
             session.permanent = True
             log_activity("login_success", email, user_id=user["id"])
-            default = url_for("admin_dashboard") if user["role"] == "admin" else url_for("index")
-            return redirect(safe_next(request.args.get("next")) or default)
+            return redirect(next_url or url_for("index"))
         log_activity("login_failed", email)
         error = "Email atau password salah."
     return render_template("login.html", error=error, email=email)
@@ -343,6 +431,109 @@ def logout():
     session.clear()
     flash("Anda sudah keluar.", "info")
     return redirect(url_for("index"))
+
+
+def mfa_expired():
+    # Hanya buang status verifikasi; jangan sentuh sesi login penuh (kalau ada).
+    for key in ("mfa_uid", "mfa_ts", "mfa_pwv", "mfa_next"):
+        session.pop(key, None)
+    flash("Sesi verifikasi berakhir. Silakan masuk lagi.", "warning")
+    return redirect(url_for("login"))
+
+
+@app.route("/mfa", methods=["GET", "POST"])
+def mfa_verify():
+    if g.user:
+        return redirect(url_for("admin_dashboard" if g.user["role"] == "admin" else "index"))
+    user = mfa_pending_user()
+    if user is None:
+        return mfa_expired()
+    if not user["totp_enabled"]:
+        return redirect(url_for("mfa_setup"))
+    error = None
+    if request.method == "POST":
+        if mfa_blocked(user["email"]):
+            log_activity("mfa_blocked", user["email"], user_id=user["id"])
+            return render_template(
+                "mfa_verify.html",
+                error="Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit."), 429
+        try:
+            secret = decrypt_secret(user["totp_secret"])
+        except (InvalidToken, AttributeError):
+            app.logger.error("rahasia MFA tidak bisa dibaca untuk user %s", user["id"])
+            abort(500)
+        step = check_totp(secret, request.form.get("code"), user["totp_last_step"])
+        used = None
+        if step:
+            # Pembaruan atomik: satu kode hanya bisa dipakai sekali (anti replay).
+            used = db.execute(
+                "UPDATE users SET totp_last_step = %s "
+                "WHERE id = %s AND totp_last_step < %s RETURNING id",
+                (step, user["id"], step), returning=True)
+        if used:
+            next_url = complete_login(user)
+            log_activity("mfa_success", user["email"], user_id=user["id"])
+            log_activity("login_success", user["email"], user_id=user["id"])
+            return redirect(safe_next(next_url) or url_for("admin_dashboard"))
+        log_activity("mfa_failed", user["email"], user_id=user["id"])
+        error = "Kode salah atau sudah kedaluwarsa."
+    return render_template("mfa_verify.html", error=error)
+
+
+@app.route("/mfa/setup", methods=["GET", "POST"])
+def mfa_setup():
+    if g.user:
+        return redirect(url_for("admin_dashboard" if g.user["role"] == "admin" else "index"))
+    user = mfa_pending_user()
+    if user is None:
+        return mfa_expired()
+    if user["totp_enabled"]:
+        return redirect(url_for("mfa_verify"))
+    if not user["totp_secret"]:
+        db.execute(
+            "UPDATE users SET totp_secret = %s "
+            "WHERE id = %s AND totp_secret IS NULL AND NOT totp_enabled",
+            (encrypt_secret(pyotp.random_base32()), user["id"]))
+        log_activity("mfa_setup_started", user["email"], user_id=user["id"])
+        row = db.query("SELECT totp_secret FROM users WHERE id = %s", (user["id"],), one=True)
+        user = dict(user, totp_secret=row["totp_secret"])
+    secret = decrypt_secret(user["totp_secret"])
+    spaced = " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+    error = None
+    if request.method == "POST":
+        if mfa_blocked(user["email"]):
+            log_activity("mfa_blocked", user["email"], user_id=user["id"])
+            return render_template(
+                "mfa_setup.html", secret=spaced,
+                error="Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit."), 429
+        step = check_totp(secret, request.form.get("code"), user["totp_last_step"])
+        enabled = None
+        if step:
+            enabled = db.execute(
+                "UPDATE users SET totp_enabled = TRUE, totp_last_step = %s "
+                "WHERE id = %s AND NOT totp_enabled RETURNING id",
+                (step, user["id"]), returning=True)
+        if enabled:
+            next_url = complete_login(user)
+            log_activity("mfa_enabled", user["email"], user_id=user["id"])
+            log_activity("login_success", user["email"], user_id=user["id"])
+            flash("Verifikasi dua langkah sudah aktif.", "success")
+            return redirect(safe_next(next_url) or url_for("admin_dashboard"))
+        log_activity("mfa_failed", user["email"], user_id=user["id"])
+        error = "Kode salah. Pastikan jam HP Anda otomatis, lalu masukkan kode terbaru."
+    return render_template("mfa_setup.html", secret=spaced, error=error)
+
+
+@app.get("/mfa/qr.svg")
+def mfa_qr():
+    user = mfa_pending_user()
+    if user is None or user["totp_enabled"] or not user["totp_secret"]:
+        abort(404)
+    uri = pyotp.TOTP(decrypt_secret(user["totp_secret"])).provisioning_uri(
+        name=user["email"], issuer_name="BiruMart")
+    buf = io.BytesIO()
+    qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathImage, box_size=10).save(buf)
+    return Response(buf.getvalue(), mimetype="image/svg+xml")
 
 
 @app.route("/profile", methods=["GET", "POST"])
@@ -577,7 +768,8 @@ def admin_product_new():
                 "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
                 (data["category_id"], data["name"], data["description"], data["price"],
                  data["stock"], data["image_url"]), returning=True)
-            log_activity("product_created", "id=%s" % row["id"])
+            log_activity("product_created", "id=%s nama=%s harga=%s stok=%s"
+                         % (row["id"], data["name"], data["price"], data["stock"]))
             flash("Produk ditambahkan.", "success")
             return redirect(url_for("admin_products"))
         data = dict(request.form)
@@ -601,7 +793,10 @@ def admin_product_edit(pid):
                 "stock = %s, image_url = %s WHERE id = %s",
                 (data["category_id"], data["name"], data["description"], data["price"],
                  data["stock"], data["image_url"], pid))
-            log_activity("product_updated", "id=%s" % pid)
+            changes = ["%s %s->%s" % (label, product[col], data[col])
+                       for col, label in (("name", "nama"), ("price", "harga"), ("stock", "stok"))
+                       if str(product[col]) != str(data[col])]
+            log_activity("product_updated", ("id=%s %s" % (pid, "; ".join(changes))).strip())
             flash("Produk diperbarui.", "success")
             return redirect(url_for("admin_products"))
         product = dict(request.form)
@@ -612,8 +807,9 @@ def admin_product_edit(pid):
 @app.post("/admin/products/<int:pid>/delete")
 @admin_required
 def admin_product_delete(pid):
+    old = db.query("SELECT name FROM products WHERE id = %s", (pid,), one=True)
     db.execute("DELETE FROM products WHERE id = %s", (pid,))
-    log_activity("product_deleted", "id=%s" % pid)
+    log_activity("product_deleted", "id=%s nama=%s" % (pid, old["name"] if old else "-"))
     flash("Produk dihapus.", "info")
     return redirect(url_for("admin_products"))
 

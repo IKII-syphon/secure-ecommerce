@@ -6,6 +6,8 @@ class Config:
     SECRET_KEY = os.environ["SECRET_KEY"]
     if len(SECRET_KEY) < 32:
         raise RuntimeError("SECRET_KEY minimal 32 karakter")
+    # Kunci Fernet untuk mengenkripsi rahasia TOTP di database (terpisah dari SECRET_KEY).
+    MFA_ENC_KEY = os.environ["MFA_ENC_KEY"]
     DATABASE_URL = os.environ["DATABASE_URL"]
 
     SESSION_COOKIE_HTTPONLY = True

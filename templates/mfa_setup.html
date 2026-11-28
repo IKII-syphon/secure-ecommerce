@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Aktifkan verifikasi dua langkah{% endblock %}
+{% block content %}
+<div class="row justify-content-center"><div class="col-md-8 col-lg-6">
+  <div class="card shadow-sm"><div class="card-body p-4">
+    <h1 class="h4 mb-3">Aktifkan verifikasi dua langkah</h1>
+    <p class="small text-muted">Akun admin wajib memakai verifikasi dua langkah. Selesaikan sekali saja:</p>
+    <ol class="small">
+      <li>Buka aplikasi autentikator di HP (Google Authenticator atau Microsoft Authenticator).</li>
+      <li>Pilih tambah akun, lalu pindai kode QR di bawah. Kalau tidak bisa memindai, masukkan kunci manual.</li>
+      <li>Ketik kode 6 digit yang tampil di aplikasi, lalu klik Aktifkan.</li>
+    </ol>
+    {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+    <div class="text-center my-3"><img src="{{ url_for('mfa_qr') }}" alt="Kode QR untuk aplikasi autentikator" width="220" height="220"></div>
+    <p class="small mb-1">Kunci manual:</p>
+    <p class="text-center"><code>{{ secret }}</code></p>
+    <form method="post" novalidate>
+      {{ csrf() }}
+      <div class="mb-3"><label class="form-label" for="code">Kode 6 digit</label>
+        <input class="form-control" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus required></div>
+      <div class="d-grid"><button class="btn btn-primary" type="submit">Aktifkan</button></div>
+    </form>
+    <p class="mt-3 mb-0 small text-muted">Simpan kunci manual di tempat aman. Kalau HP hilang, minta operator server mereset verifikasi dua langkah akun ini.</p>
+  </div></div>
+</div></div>
+{% endblock %}
