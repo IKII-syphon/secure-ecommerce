@@ -1,14 +1,70 @@
+import json
 import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# Nama rahasia di Azure Key Vault (hanya huruf, angka, dan strip).
+KV_SECRET_NAMES = {
+    "SECRET_KEY": "secret-key",
+    "MFA_ENC_KEY": "mfa-enc-key",
+    "DATABASE_URL": "database-url",
+}
+
+
+def _http_json(req, tries=3):
+    last = "tidak diketahui"
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            last = "HTTP %s" % exc.code
+            if exc.code in (400, 401, 403, 404):  # salah izin atau nama: mengulang tidak membantu
+                break
+        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            last = type(exc).__name__
+        time.sleep(1 + attempt)
+    # Pesan sengaja tidak memuat isi respons agar tidak ada rahasia yang bocor ke log.
+    raise RuntimeError("Gagal mengambil rahasia dari Key Vault (%s)" % last)
+
+
+def _keyvault_secrets(vault, names):
+    """Ambil rahasia memakai Managed Identity VM (tanpa password tersimpan di server)."""
+    imds = os.environ.get("IMDS_TOKEN_URL", "http://169.254.169.254/metadata/identity/oauth2/token")
+    query = urllib.parse.urlencode({"api-version": "2018-02-01", "resource": "https://vault.azure.net"})
+    token = _http_json(urllib.request.Request(imds + "?" + query, headers={"Metadata": "true"}))["access_token"]
+    base = os.environ.get("KEYVAULT_URL") or "https://%s.vault.azure.net" % vault
+    found = {}
+    for name in names:
+        req = urllib.request.Request(
+            "%s/secrets/%s?api-version=7.4" % (base, name),
+            headers={"Authorization": "Bearer " + token})
+        found[name] = _http_json(req)["value"]
+    return found
+
+
+# Jika KEYVAULT_NAME diisi, semua rahasia dibaca dari Key Vault dan nilai di environment diabaikan.
+# Jika kosong (uji lokal), rahasia dibaca dari environment variable seperti sebelumnya.
+_VAULT = os.environ.get("KEYVAULT_NAME", "").strip()
+if _VAULT:
+    if not re.fullmatch(r"[0-9A-Za-z-]{3,24}", _VAULT):
+        raise RuntimeError("KEYVAULT_NAME tidak valid")
+    _fetched = _keyvault_secrets(_VAULT, KV_SECRET_NAMES.values())
+    _values = {env: _fetched[kv] for env, kv in KV_SECRET_NAMES.items()}
+else:
+    _values = {env: os.environ[env] for env in KV_SECRET_NAMES}
 
 
 class Config:
-    # Semua rahasia dibaca dari environment variable, tidak ada di source code.
-    SECRET_KEY = os.environ["SECRET_KEY"]
+    SECRET_KEY = _values["SECRET_KEY"]
     if len(SECRET_KEY) < 32:
         raise RuntimeError("SECRET_KEY minimal 32 karakter")
     # Kunci Fernet untuk mengenkripsi rahasia TOTP di database (terpisah dari SECRET_KEY).
-    MFA_ENC_KEY = os.environ["MFA_ENC_KEY"]
-    DATABASE_URL = os.environ["DATABASE_URL"]
+    MFA_ENC_KEY = _values["MFA_ENC_KEY"]
+    DATABASE_URL = _values["DATABASE_URL"]
 
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

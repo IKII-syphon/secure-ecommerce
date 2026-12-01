@@ -717,7 +717,8 @@ def admin_dashboard():
         "JOIN users u ON u.id = o.user_id ORDER BY o.created_at DESC, o.id DESC LIMIT 5")
     alerts = db.query(
         "SELECT action, detail, ip, created_at FROM activity_logs "
-        "WHERE action IN ('login_failed', 'login_blocked', 'unauthorized_admin_access', 'csrf_failed') "
+        "WHERE action IN ('login_failed', 'login_blocked', 'unauthorized_admin_access', 'csrf_failed', "
+        "'mfa_failed', 'mfa_blocked', 'admin_without_mfa') "
         "ORDER BY created_at DESC, id DESC LIMIT 5")
     return render_template("admin/dashboard.html", stats=stats, recent_orders=recent_orders, alerts=alerts)
 
