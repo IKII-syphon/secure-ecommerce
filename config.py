@@ -7,18 +7,22 @@ import urllib.parse
 import urllib.request
 
 # Nama rahasia di Azure Key Vault (hanya huruf, angka, dan strip).
+# Ini hanya NAMA rahasia di Key Vault, bukan nilainya.
 KV_SECRET_NAMES = {
-    "SECRET_KEY": "secret-key",
+    "SECRET_KEY": "secret-key",  # nosec B105
     "MFA_ENC_KEY": "mfa-enc-key",
     "DATABASE_URL": "database-url",
 }
 
 
 def _http_json(req, tries=3):
+    # Hanya http/https (IMDS memakai http di alamat tautan-lokal); skema lain ditolak.
+    if urllib.parse.urlparse(req.full_url).scheme not in ("http", "https"):
+        raise RuntimeError("Alamat layanan rahasia tidak valid")
     last = "tidak diketahui"
     for attempt in range(tries):
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310 - skema sudah dibatasi di atas
                 return json.load(resp)
         except urllib.error.HTTPError as exc:
             last = "HTTP %s" % exc.code
