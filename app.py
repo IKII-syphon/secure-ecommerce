@@ -63,16 +63,12 @@ def tanggal(value):
     return value.strftime("%d-%m-%Y %H:%M") if value else "-"
 
 
-def _clean_log_val(value, limit=500):
-    return re.sub(r"[\r\n\x00-\x1f\x7f]", " ", str(value))[:limit]
-
-
 def log_activity(action, detail="", user_id=None):
-    raw_uid = user_id if user_id is not None else session.get("user_id")
+    raw_uid = user_id if user_id is not None else (g.user["id"] if g.get("user") else None)
     uid = int(raw_uid) if raw_uid is not None else None
-    clean_action = _clean_log_val(action, 100)
-    clean_ip = _clean_log_val(request.remote_addr or "", 64)
-    clean_detail = _clean_log_val(detail, 500)
+    clean_action = str(action).replace("\n", " ").replace("\r", " ")[:100]
+    clean_ip = str(request.remote_addr or "").replace("\n", " ").replace("\r", " ")[:64]
+    clean_detail = str(detail).replace("\n", " ").replace("\r", " ")[:500]
     app.logger.info("activity action=%s user=%s ip=%s detail=%s",
                     clean_action, uid, clean_ip, clean_detail)
     try:
