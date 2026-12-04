@@ -10,12 +10,12 @@
       {{ csrf() }}
       <div class="mb-3"><label class="form-label" for="address">Alamat pengiriman</label>
         <textarea class="form-control" id="address" name="address" rows="3" maxlength="500" required>{{ address }}</textarea></div>
-      <fieldset class="mb-3"><legend class="form-label fs-6">Metode pembayaran (simulasi)</legend>
+      <fieldset class="mb-3"><legend class="form-label fs-6">Metode pembayaran</legend>
         {% for key, label in methods.items() %}
         <div class="form-check"><input class="form-check-input" type="radio" name="payment_method" id="pm-{{ key }}" value="{{ key }}" {% if loop.first %}checked{% endif %}><label class="form-check-label" for="pm-{{ key }}">{{ label }}</label></div>
         {% endfor %}
       </fieldset>
-      <div class="alert alert-info small">Ini pembayaran simulasi. Jangan memasukkan nomor kartu atau data pembayaran asli, sistem ini tidak memintanya dan tidak menyimpannya.</div>
+      <div class="alert alert-info small">Pembayaran online diproses melalui halaman sandbox Midtrans; data kartu tidak pernah menyentuh atau disimpan oleh server BiruMart.</div>
       <button class="btn btn-primary" type="submit">Buat pesanan</button>
     </form>
   </div>

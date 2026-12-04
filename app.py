@@ -1,9 +1,15 @@
+import base64
 import hashlib
 import hmac
 import io
+import json
 import logging
 import re
+import secrets
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 
@@ -38,8 +44,7 @@ logging.basicConfig(level=logging.INFO,
 EMAIL_RE = re.compile(r"^[^@\s]+@(?:[^@\s.]+\.)+[^@\s.]+$")
 ORDER_STATUSES = ["baru", "diproses", "dikirim", "selesai", "dibatalkan"]
 PAYMENT_METHODS = {
-    "transfer": "Transfer bank (simulasi)",
-    "ewallet": "E-wallet (simulasi)",
+    "midtrans": "Pembayaran Online (Midtrans Sandbox)",
     "cod": "Bayar di tempat (simulasi)",
 }
 DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=12))
@@ -635,6 +640,56 @@ def cart_remove(pid):
 
 
 # ---------------------------------------------------------------- checkout
+
+def create_midtrans_snap(gateway_order_id, gross_amount, customer):
+    """Buat transaksi Midtrans Snap Sandbox tanpa menyentuh data kartu di server toko."""
+    cred = app.config.get("MIDTRANS_SERVER_KEY", "")
+    snap_url = app.config.get("MIDTRANS_SNAP_URL", "")
+    if not cred or urllib.parse.urlparse(snap_url).scheme != "https":
+        return None, None
+    auth = base64.b64encode((cred + ":").encode()).decode()
+    payload = {
+        "transaction_details": {
+            "order_id": gateway_order_id,
+            "gross_amount": int(gross_amount),
+        },
+        "customer_details": {
+            "first_name": customer["name"][:50],
+            "email": customer["email"][:255],
+        },
+    }
+    req = urllib.request.Request(
+        snap_url,
+        data=json.dumps(payload).encode(),
+        headers={
+            "Authorization": "Basic " + auth,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310 - skema https sudah divalidasi di atas
+            body = json.load(resp)
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        app.logger.exception("gagal menghubungi Midtrans Snap")
+        return None, None
+    redirect_url = str(body.get("redirect_url", ""))
+    parsed = urllib.parse.urlparse(redirect_url)
+    if parsed.scheme != "https" or not parsed.netloc.endswith(".midtrans.com"):
+        redirect_url = ""
+    return str(body.get("token", "")), redirect_url
+
+
+def verify_midtrans_signature(gateway_order_id, status_code, gross_amount, signature_key):
+    cred = app.config.get("MIDTRANS_SERVER_KEY", "")
+    if not cred or not signature_key:
+        return False
+    raw = f"{gateway_order_id}{status_code}{gross_amount}{cred}".encode()
+    expected = hashlib.sha512(raw).hexdigest()
+    return hmac.compare_digest(expected.lower(), str(signature_key).lower())
+
+
 @app.route("/checkout", methods=["GET", "POST"])
 @login_required
 def checkout():
@@ -677,7 +732,7 @@ def checkout():
                 flash("Stok tidak cukup untuk: %s. Perbarui keranjang Anda." % it["name"], "warning")
                 return redirect(url_for("cart_view"))
         total = sum(it["price"] * it["quantity"] for it in items)
-        pay_status = "bayar-di-tempat" if method == "cod" else "lunas-simulasi"
+        pay_status = "bayar-di-tempat" if method == "cod" else "menunggu-pembayaran"
         cur.execute(
             "INSERT INTO orders (user_id, total, payment_method, payment_status, shipping_address) "
             "VALUES (%s, %s, %s, %s, %s) RETURNING id",
@@ -690,6 +745,13 @@ def checkout():
                 (order_id, it["product_id"], it["name"], it["price"], it["quantity"]))
             cur.execute("UPDATE products SET stock = stock - %s WHERE id = %s",
                         (it["quantity"], it["product_id"]))
+        gateway_order_id = None
+        if method == "midtrans":
+            gateway_order_id = "BM-%s-%s" % (order_id, secrets.token_hex(4))
+            cur.execute(
+                "INSERT INTO payments (order_id, provider, gateway_order_id, gross_amount, transaction_status) "
+                "VALUES (%s, 'midtrans', %s, %s, 'pending')",
+                (order_id, gateway_order_id, total))
         cur.execute("DELETE FROM cart_items WHERE user_id = %s", (uid,))
         conn.commit()
     except Exception:
@@ -697,8 +759,19 @@ def checkout():
         raise
     finally:
         cur.close()
-    log_activity("checkout", "order_id=%s total=%s" % (order_id, total))
-    flash("Pesanan #%s berhasil dibuat (pembayaran simulasi)." % order_id, "success")
+    if method == "midtrans" and gateway_order_id:
+        snap_token, redirect_url = create_midtrans_snap(gateway_order_id, total, g.user)
+        if snap_token or redirect_url:
+            db.execute(
+                "UPDATE payments SET snap_token = %s, redirect_url = %s, updated_at = now() "
+                "WHERE gateway_order_id = %s",
+                (snap_token or "", redirect_url or "", gateway_order_id))
+            flash("Pesanan #%s dibuat. Klik 'Bayar Sekarang' untuk melanjutkan ke Midtrans Sandbox." % order_id, "success")
+        else:
+            flash("Pesanan #%s dibuat, namun tautan Midtrans belum tersedia (periksa konfigurasi sandbox)." % order_id, "warning")
+    else:
+        flash("Pesanan #%s berhasil dibuat (bayar di tempat)." % order_id, "success")
+    log_activity("checkout", "order_id=%s method=%s total=%s" % (order_id, method, total))
     return redirect(url_for("orders"))
 
 
@@ -709,10 +782,94 @@ def orders():
     order_list = db.query("SELECT * FROM orders WHERE user_id = %s ORDER BY created_at DESC, id DESC", (uid,))
     items = db.query("SELECT oi.* FROM order_items oi JOIN orders o ON o.id = oi.order_id "
                      "WHERE o.user_id = %s ORDER BY oi.id", (uid,))
+    payments = db.query(
+        "SELECT p.* FROM payments p JOIN orders o ON o.id = p.order_id "
+        "WHERE o.user_id = %s ORDER BY p.id DESC", (uid,))
     by_order = {}
     for it in items:
         by_order.setdefault(it["order_id"], []).append(it)
-    return render_template("orders.html", orders=order_list, by_order=by_order, methods=PAYMENT_METHODS)
+    pay_by_order = {}
+    for pay in payments:
+        pay_by_order.setdefault(pay["order_id"], pay)
+    return render_template("orders.html", orders=order_list, by_order=by_order,
+                           pay_by_order=pay_by_order, methods=PAYMENT_METHODS)
+
+
+@app.post("/webhooks/midtrans")
+@csrf.exempt
+def midtrans_webhook():
+    if not app.config.get("MIDTRANS_SERVER_KEY"):
+        return jsonify(error="gateway not configured"), 503
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="invalid payload"), 400
+    gateway_order_id = str(data.get("order_id", "")).strip()[:100]
+    status_code = str(data.get("status_code", "")).strip()[:10]
+    gross_amount = str(data.get("gross_amount", "")).strip()[:30]
+    signature_key = str(data.get("signature_key", "")).strip()
+    tx_status = str(data.get("transaction_status", "")).strip()[:40]
+    fraud_status = str(data.get("fraud_status", "")).strip()[:30]
+    payment_type = str(data.get("payment_type", "")).strip()[:40]
+    if not all((gateway_order_id, status_code, gross_amount, signature_key, tx_status)):
+        return jsonify(error="missing fields"), 400
+    if not verify_midtrans_signature(gateway_order_id, status_code, gross_amount, signature_key):
+        log_activity("webhook_invalid_signature", "gateway_order_id=%s" % gateway_order_id)
+        return jsonify(error="invalid signature"), 403
+    try:
+        paid_amount = Decimal(gross_amount)
+    except InvalidOperation:
+        return jsonify(error="invalid amount"), 400
+
+    conn = db.get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT p.id, p.order_id, p.gross_amount, o.status AS order_status "
+            "FROM payments p JOIN orders o ON o.id = p.order_id "
+            "WHERE p.gateway_order_id = %s FOR UPDATE OF p, o",
+            (gateway_order_id,))
+        row = cur.fetchone()
+        if not row:
+            conn.rollback()
+            return jsonify(error="not found"), 404
+        if paid_amount != row["gross_amount"]:
+            conn.rollback()
+            log_activity("webhook_amount_mismatch",
+                         "order_id=%s expected=%s got=%s" % (row["order_id"], row["gross_amount"], paid_amount))
+            return jsonify(error="amount mismatch"), 400
+        if tx_status == "settlement" or (tx_status == "capture" and fraud_status in ("", "accept")):
+            new_pay_status = "lunas-sandbox"
+            new_order_status = row["order_status"]
+        elif tx_status == "pending":
+            new_pay_status = "menunggu-pembayaran"
+            new_order_status = row["order_status"]
+        elif tx_status in ("deny", "cancel", "expire"):
+            new_pay_status = "gagal-atau-kadaluarsa"
+            new_order_status = "dibatalkan"
+            if row["order_status"] != "dibatalkan":
+                cur.execute(
+                    "UPDATE products p SET stock = p.stock + oi.quantity "
+                    "FROM order_items oi WHERE oi.order_id = %s AND oi.product_id = p.id",
+                    (row["order_id"],))
+        else:
+            new_pay_status = "menunggu-pembayaran"
+            new_order_status = row["order_status"]
+
+        cur.execute(
+            "UPDATE payments SET transaction_status = %s, fraud_status = %s, "
+            "payment_type = %s, raw_notification = %s, updated_at = now() WHERE id = %s",
+            (tx_status, fraud_status, payment_type, json.dumps(data)[:2000], row["id"]))
+        cur.execute(
+            "UPDATE orders SET payment_status = %s, status = %s WHERE id = %s",
+            (new_pay_status, new_order_status, row["order_id"]))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+    log_activity("webhook_midtrans_ok", "order_id=%s tx=%s" % (row["order_id"], tx_status))
+    return jsonify(status="ok"), 200
 
 
 # ------------------------------------------------------------------- admin

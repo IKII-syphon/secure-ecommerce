@@ -74,3 +74,21 @@ CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret    TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled   BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT  NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS payments (
+    id                 SERIAL PRIMARY KEY,
+    order_id           INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    provider           VARCHAR(30) NOT NULL DEFAULT 'midtrans',
+    gateway_order_id   VARCHAR(100) NOT NULL UNIQUE,
+    gross_amount       NUMERIC(12,2) NOT NULL CHECK (gross_amount >= 0),
+    transaction_status VARCHAR(40) NOT NULL DEFAULT 'pending',
+    fraud_status       VARCHAR(30) NOT NULL DEFAULT '',
+    payment_type       VARCHAR(40) NOT NULL DEFAULT '',
+    snap_token         TEXT NOT NULL DEFAULT '',
+    redirect_url       TEXT NOT NULL DEFAULT '',
+    raw_notification   TEXT NOT NULL DEFAULT '',
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);

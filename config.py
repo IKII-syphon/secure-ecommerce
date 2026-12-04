@@ -13,6 +13,9 @@ KV_SECRET_NAMES = {
     "MFA_ENC_KEY": "mfa-enc-key",
     "DATABASE_URL": "database-url",
 }
+OPTIONAL_KV_SECRET_NAMES = {
+    "MIDTRANS_SERVER_KEY": "midtrans-server-key",  # nosec B105
+}
 
 
 def _http_json(req, tries=3):
@@ -58,8 +61,18 @@ if _VAULT:
         raise RuntimeError("KEYVAULT_NAME tidak valid")
     _fetched = _keyvault_secrets(_VAULT, KV_SECRET_NAMES.values())
     _values = {env: _fetched[kv] for env, kv in KV_SECRET_NAMES.items()}
+    for env, kv in OPTIONAL_KV_SECRET_NAMES.items():
+        try:
+            _values[env] = _keyvault_secrets(_VAULT, [kv])[kv]
+        except RuntimeError as exc:
+            if "HTTP 404" in str(exc):
+                _values[env] = ""
+            else:
+                raise
 else:
     _values = {env: os.environ[env] for env in KV_SECRET_NAMES}
+    for env in OPTIONAL_KV_SECRET_NAMES:
+        _values[env] = os.environ.get(env, "")
 
 
 class Config:
@@ -69,6 +82,11 @@ class Config:
     # Kunci Fernet untuk mengenkripsi rahasia TOTP di database (terpisah dari SECRET_KEY).
     MFA_ENC_KEY = _values["MFA_ENC_KEY"]
     DATABASE_URL = _values["DATABASE_URL"]
+    MIDTRANS_SERVER_KEY = _values["MIDTRANS_SERVER_KEY"]
+    MIDTRANS_SNAP_URL = os.environ.get(
+        "MIDTRANS_SNAP_URL",
+        "https://app.sandbox.midtrans.com/snap/v1/transactions",
+    )
 
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

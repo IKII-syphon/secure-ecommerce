@@ -14,6 +14,10 @@
   </ul>
   <div class="small text-muted">Dikirim ke: {{ o.shipping_address }}</div>
   <div class="fw-bold mt-1">Total: {{ o.total|rp }}</div>
+  {% set pay = pay_by_order.get(o.id) %}
+  {% if pay and pay.redirect_url and o.payment_status == 'menunggu-pembayaran' %}
+  <div class="mt-2"><a class="btn btn-sm btn-success" href="{{ pay.redirect_url }}" target="_blank" rel="noopener noreferrer">Bayar Sekarang (Midtrans Sandbox)</a></div>
+  {% endif %}
 </div></div>
 {% else %}
 <p class="text-muted">Belum ada pesanan. <a href="{{ url_for('products') }}">Mulai belanja</a></p>
