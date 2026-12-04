@@ -30,6 +30,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import blob_storage
 import db
+import telemetry
 from config import Config
 
 app = Flask(__name__)
@@ -78,6 +79,12 @@ def log_activity(action, detail="", user_id=None):
     clean_ip = str(request.remote_addr or "").replace("\n", " ").replace("\r", " ")[:64]
     clean_detail = str(detail).replace("\n", " ").replace("\r", " ")[:500]
     app.logger.info("activity action=%s ip=%s", clean_action, clean_ip)
+    conn_str = app.config.get("APPINSIGHTS_CONNECTION_STRING", "")
+    if conn_str:
+        sev = 2 if clean_action in ("login_failed", "login_blocked", "mfa_failed", "mfa_blocked",
+                                     "webhook_invalid_signature", "unauthorized_admin_access", "csrf_failed") else 1
+        telemetry.send_trace(conn_str, f"activity action={clean_action} ip={clean_ip}",
+                             severity_level=sev, properties={"action": clean_action, "ip": clean_ip})
     try:
         db.execute(
             "INSERT INTO activity_logs (user_id, action, detail, ip) VALUES (%s, %s, %s, %s)",
@@ -267,6 +274,7 @@ def cart_rows(uid):
 # ------------------------------------------------------- request lifecycle
 @app.before_request
 def load_user():
+    g._req_start = time.monotonic()
     g.user = None
     if request.endpoint == "static":
         return
@@ -309,6 +317,18 @@ def security_headers(resp):
         resp.headers["Strict-Transport-Security"] = "max-age=31536000"
     if request.endpoint != "static":
         resp.headers["Cache-Control"] = "no-store"
+        conn_str = app.config.get("APPINSIGHTS_CONNECTION_STRING", "")
+        if conn_str:
+            started = getattr(g, "_req_start", None)
+            dur_ms = (time.monotonic() - started) * 1000 if started else 0.0
+            telemetry.send_request(
+                conn_str,
+                f"{request.method} {request.path}",
+                request.base_url,
+                dur_ms,
+                resp.status_code,
+                resp.status_code < 500,
+            )
     return resp
 
 

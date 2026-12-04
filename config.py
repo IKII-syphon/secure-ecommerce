@@ -100,3 +100,4 @@ class Config:
     STORAGE_PUBLIC_CONTAINER = os.environ.get("STORAGE_PUBLIC_CONTAINER", "product-images")
     STORAGE_PRIVATE_CONTAINER = os.environ.get("STORAGE_PRIVATE_CONTAINER", "internal-docs")
     WTF_CSRF_TIME_LIMIT = 3600
+    APPINSIGHTS_CONNECTION_STRING = os.environ.get("APPINSIGHTS_CONNECTION_STRING", "").strip()
