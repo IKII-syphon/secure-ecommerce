@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-API_VERSION = "2023-11-03"
+API_VERSION = "2020-12-06"
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 
@@ -124,12 +124,12 @@ def build_user_delegation_sas(account, container, blob_name, key_info, start_iso
         "",                      # signedAuthorizedUserObjectId
         "",                      # signedUnauthorizedUserObjectId
         "",                      # signedCorrelationId
-        "",                      # signedEncryptionScope
         "",                      # signedIP
         "https",                 # signedProtocol
         API_VERSION,             # signedVersion
         "b",                     # signedResource
         "",                      # signedSnapshotTime
+        "",                      # signedEncryptionScope
         "",                      # rscc
         "",                      # rscd
         "",                      # rsce
