@@ -665,6 +665,7 @@ def create_midtrans_snap(gateway_order_id, gross_amount, customer):
             "Authorization": "Basic " + auth,
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": "BiruMart/1.0",
         },
         method="POST",
     )
@@ -682,7 +683,7 @@ def create_midtrans_snap(gateway_order_id, gross_amount, customer):
 
 
 def verify_midtrans_signature(gateway_order_id, status_code, gross_amount, signature_key):
-    cred = app.config.get("MIDTRANS_SERVER_KEY", "")
+    cred = app.config.get("MIDTRANS_SIGNATURE_KEY") or app.config.get("MIDTRANS_SERVER_KEY", "")
     if not cred or not signature_key:
         return False
     raw = f"{gateway_order_id}{status_code}{gross_amount}{cred}".encode()
@@ -815,6 +816,9 @@ def midtrans_webhook():
     if not verify_midtrans_signature(gateway_order_id, status_code, gross_amount, signature_key):
         log_activity("webhook_invalid_signature", "gateway_order_id=%s" % gateway_order_id)
         return jsonify(error="invalid signature"), 403
+    if gateway_order_id.startswith("payment_notif_test_"):
+        log_activity("webhook_midtrans_test", gateway_order_id)
+        return jsonify(status="ok"), 200
     try:
         paid_amount = Decimal(gross_amount)
     except InvalidOperation:

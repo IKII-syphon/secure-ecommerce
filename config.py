@@ -15,6 +15,7 @@ KV_SECRET_NAMES = {
 }
 OPTIONAL_KV_SECRET_NAMES = {
     "MIDTRANS_SERVER_KEY": "midtrans-server-key",  # nosec B105
+    "MIDTRANS_SIGNATURE_KEY": "midtrans-signature-key",  # nosec B105
 }
 
 
@@ -83,6 +84,7 @@ class Config:
     MFA_ENC_KEY = _values["MFA_ENC_KEY"]
     DATABASE_URL = _values["DATABASE_URL"]
     MIDTRANS_SERVER_KEY = _values["MIDTRANS_SERVER_KEY"]
+    MIDTRANS_SIGNATURE_KEY = _values["MIDTRANS_SIGNATURE_KEY"]
     MIDTRANS_SNAP_URL = os.environ.get(
         "MIDTRANS_SNAP_URL",
         "https://app.sandbox.midtrans.com/snap/v1/transactions",
