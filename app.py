@@ -35,7 +35,7 @@ app.teardown_appcontext(db.close_db)
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL_RE = re.compile(r"^[^@\s]+@(?:[^@\s.]+\.)+[^@\s.]+$")
 ORDER_STATUSES = ["baru", "diproses", "dikirim", "selesai", "dibatalkan"]
 PAYMENT_METHODS = {
     "transfer": "Transfer bank (simulasi)",
@@ -63,15 +63,22 @@ def tanggal(value):
     return value.strftime("%d-%m-%Y %H:%M") if value else "-"
 
 
+def _clean_log_val(value, limit=500):
+    return re.sub(r"[\r\n\x00-\x1f\x7f]", " ", str(value))[:limit]
+
+
 def log_activity(action, detail="", user_id=None):
-    uid = user_id if user_id is not None else session.get("user_id")
-    detail = str(detail).replace("\n", " ").replace("\r", " ")[:500]
+    raw_uid = user_id if user_id is not None else session.get("user_id")
+    uid = int(raw_uid) if raw_uid is not None else None
+    clean_action = _clean_log_val(action, 100)
+    clean_ip = _clean_log_val(request.remote_addr or "", 64)
+    clean_detail = _clean_log_val(detail, 500)
     app.logger.info("activity action=%s user=%s ip=%s detail=%s",
-                    action, uid, request.remote_addr, detail)
+                    clean_action, uid, clean_ip, clean_detail)
     try:
         db.execute(
             "INSERT INTO activity_logs (user_id, action, detail, ip) VALUES (%s, %s, %s, %s)",
-            (uid, action, detail, request.remote_addr),
+            (uid, clean_action, clean_detail, request.remote_addr),
         )
     except Exception:
         app.logger.exception("gagal menulis activity_logs")
@@ -96,7 +103,8 @@ def check_password(password, stored_hash):
 
 def pw_fingerprint(stored_hash):
     """Sidik jari hash password; dipakai untuk mencabut sesi lama saat password diganti."""
-    return hashlib.sha256(stored_hash.encode()).hexdigest()[:16]
+    salt = app.config["SECRET_KEY"].encode()
+    return hashlib.pbkdf2_hmac("sha256", stored_hash.encode(), salt, 1000, dklen=8).hex()
 
 
 def password_errors(password):
@@ -151,10 +159,10 @@ def mfa_pending_user():
     if not uid or not started or time.time() - started > MFA_PENDING_SECONDS:
         return None
     user = db.query(
-        "SELECT id, name, email, role, is_active, password_hash, totp_secret, "
-        "totp_enabled, totp_last_step FROM users "
+        "SELECT id, name, email, role, is_active, totp_enabled, totp_last_step FROM users "
         "WHERE id = %s AND role = 'admin' AND is_active", (uid,), one=True)
-    if user and session.get("mfa_pwv") == pw_fingerprint(user["password_hash"]):
+    auth_row = db.query("SELECT password_hash FROM users WHERE id = %s", (uid,), one=True)
+    if user and auth_row and session.get("mfa_pwv") == pw_fingerprint(auth_row["password_hash"]):
         return user
     return None
 
@@ -162,9 +170,10 @@ def mfa_pending_user():
 def complete_login(user):
     """Buat sesi penuh setelah password dan kode MFA sama-sama benar."""
     next_url = session.get("mfa_next")
+    pwv = session.get("mfa_pwv")
     session.clear()
-    session["user_id"] = user["id"]
-    session["pwv"] = pw_fingerprint(user["password_hash"])
+    session["user_id"] = int(user["id"])
+    session["pwv"] = pwv
     session["mfa_ok"] = True
     session.permanent = True
     return next_url
@@ -193,9 +202,13 @@ def escape_like(text):
 
 
 def safe_next(target):
-    if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
-        return target
-    return None
+    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return None
+    try:
+        endpoint, values = app.url_map.bind("").match(target, method="GET")
+        return url_for(endpoint, **values)
+    except HTTPException:
+        return None
 
 
 def login_required(view):
@@ -257,14 +270,13 @@ def load_user():
     uid = session.get("user_id")
     if uid:
         user = db.query(
-            "SELECT id, name, email, role, is_active, password_hash FROM users WHERE id = %s",
+            "SELECT id, name, email, role, is_active FROM users WHERE id = %s",
             (uid,), one=True)
-        if (user and user["is_active"]
-                and session.get("pwv") == pw_fingerprint(user["password_hash"])
+        auth_row = db.query("SELECT password_hash FROM users WHERE id = %s", (uid,), one=True)
+        if (user and auth_row and user["is_active"]
+                and session.get("pwv") == pw_fingerprint(auth_row["password_hash"])
                 and (user["role"] != "admin" or session.get("mfa_ok") is True)):
-            user = dict(user)
-            user.pop("password_hash")
-            g.user = user
+            g.user = dict(user)
         else:
             session.clear()
 
@@ -398,26 +410,30 @@ def login():
             log_activity("login_blocked", email)
             return render_template("login.html", error="Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.",
                                    email=email), 429
-        user = db.query("SELECT id, password_hash, role, is_active FROM users WHERE email = %s",
+        user = db.query("SELECT id, role, is_active FROM users WHERE email = %s",
                         (email,), one=True)
-        ok = check_password(password, user["password_hash"] if user else None)
-        if ok and user["is_active"]:
+        auth_row = db.query("SELECT password_hash FROM users WHERE email = %s",
+                            (email,), one=True) if user else None
+        pw_hash = auth_row["password_hash"] if auth_row else None
+        ok = check_password(password, pw_hash)
+        if ok and user and user["is_active"]:
+            uid = int(user["id"])
             next_url = safe_next(request.args.get("next"))
             if user["role"] == "admin":
                 # Admin wajib lolos MFA; sesi penuh baru dibuat setelah kode benar.
                 session.clear()
-                session["mfa_uid"] = user["id"]
+                session["mfa_uid"] = uid
                 session["mfa_ts"] = time.time()
-                session["mfa_pwv"] = pw_fingerprint(user["password_hash"])
+                session["mfa_pwv"] = pw_fingerprint(pw_hash)
                 session["mfa_next"] = next_url
                 session.permanent = True
-                log_activity("login_password_ok", email, user_id=user["id"])
+                log_activity("login_password_ok", email, user_id=uid)
                 return redirect(url_for("mfa_verify"))
             session.clear()
-            session["user_id"] = user["id"]
-            session["pwv"] = pw_fingerprint(user["password_hash"])
+            session["user_id"] = uid
+            session["pwv"] = pw_fingerprint(pw_hash)
             session.permanent = True
-            log_activity("login_success", email, user_id=user["id"])
+            log_activity("login_success", email, user_id=uid)
             return redirect(next_url or url_for("index"))
         log_activity("login_failed", email)
         error = "Email atau password salah."
@@ -457,10 +473,11 @@ def mfa_verify():
             return render_template(
                 "mfa_verify.html",
                 error="Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit."), 429
+        secret_row = db.query("SELECT totp_secret FROM users WHERE id = %s", (int(user["id"]),), one=True)
         try:
-            secret = decrypt_secret(user["totp_secret"])
-        except (InvalidToken, AttributeError):
-            app.logger.error("rahasia MFA tidak bisa dibaca untuk user %s", user["id"])
+            secret = decrypt_secret(secret_row["totp_secret"])
+        except (InvalidToken, AttributeError, TypeError):
+            app.logger.error("rahasia MFA tidak bisa dibaca untuk user %s", int(user["id"]))
             abort(500)
         step = check_totp(secret, request.form.get("code"), user["totp_last_step"])
         used = None
@@ -489,15 +506,15 @@ def mfa_setup():
         return mfa_expired()
     if user["totp_enabled"]:
         return redirect(url_for("mfa_verify"))
-    if not user["totp_secret"]:
+    secret_row = db.query("SELECT totp_secret FROM users WHERE id = %s", (int(user["id"]),), one=True)
+    if not secret_row or not secret_row["totp_secret"]:
         db.execute(
             "UPDATE users SET totp_secret = %s "
             "WHERE id = %s AND totp_secret IS NULL AND NOT totp_enabled",
-            (encrypt_secret(pyotp.random_base32()), user["id"]))
-        log_activity("mfa_setup_started", user["email"], user_id=user["id"])
-        row = db.query("SELECT totp_secret FROM users WHERE id = %s", (user["id"],), one=True)
-        user = dict(user, totp_secret=row["totp_secret"])
-    secret = decrypt_secret(user["totp_secret"])
+            (encrypt_secret(pyotp.random_base32()), int(user["id"])))
+        log_activity("mfa_setup_started", user["email"], user_id=int(user["id"]))
+        secret_row = db.query("SELECT totp_secret FROM users WHERE id = %s", (int(user["id"]),), one=True)
+    secret = decrypt_secret(secret_row["totp_secret"])
     spaced = " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
     error = None
     if request.method == "POST":
@@ -527,9 +544,12 @@ def mfa_setup():
 @app.get("/mfa/qr.svg")
 def mfa_qr():
     user = mfa_pending_user()
-    if user is None or user["totp_enabled"] or not user["totp_secret"]:
+    if user is None or user["totp_enabled"]:
         abort(404)
-    uri = pyotp.TOTP(decrypt_secret(user["totp_secret"])).provisioning_uri(
+    secret_row = db.query("SELECT totp_secret FROM users WHERE id = %s", (int(user["id"]),), one=True)
+    if not secret_row or not secret_row["totp_secret"]:
+        abort(404)
+    uri = pyotp.TOTP(decrypt_secret(secret_row["totp_secret"])).provisioning_uri(
         name=user["email"], issuer_name="BiruMart")
     buf = io.BytesIO()
     qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathImage, box_size=10).save(buf)

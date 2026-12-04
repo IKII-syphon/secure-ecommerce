@@ -178,7 +178,7 @@ jobs:
       - name: Buat rahasia sementara khusus CI
         run: python ci/make_ci_env.py "$GITHUB_ENV"
       - name: Jalankan aplikasi di runner (staging sementara)
-        run: ./ci/start_app_ci.sh
+        run: bash ./ci/start_app_ci.sh
       - name: OWASP ZAP baseline scan
         run: |
           mkdir -p zap
