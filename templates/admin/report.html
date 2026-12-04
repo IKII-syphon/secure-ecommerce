@@ -1,6 +1,20 @@
 {% extends "admin/base.html" %}
+{% from "_macros.html" import csrf %}
 {% block admin %}
-<h1 class="h3 mb-3">Laporan penjualan</h1>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">Laporan penjualan</h1>
+  <form method="post" action="{{ url_for('admin_report_export') }}">
+    {{ csrf() }}
+    <button class="btn btn-outline-primary btn-sm" type="submit">Arsipkan CSV ke Blob Privat (SAS 5 Menit)</button>
+  </form>
+</div>
+{% if sas_url %}
+<div class="alert alert-success">
+  <div class="fw-bold mb-1">Arsip laporan privat siap diunduh (SAS berlaku 5 menit):</div>
+  <div><a class="btn btn-sm btn-success" href="{{ sas_url }}" target="_blank" rel="noopener noreferrer">Unduh Laporan (dengan SAS Token)</a></div>
+  <div class="small text-muted mt-2">URL privat tanpa SAS (harus ditolak 403/404 jika dibuka langsung): <code>{{ raw_blob_url }}</code></div>
+</div>
+{% endif %}
 <p class="text-muted">Pesanan yang dibatalkan tidak dihitung. Total keseluruhan: <strong>{{ totals.orders }}</strong> pesanan, <strong>{{ totals.revenue|rp }}</strong>.</p>
 <div class="row g-4">
   <div class="col-lg-6">

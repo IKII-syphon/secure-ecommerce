@@ -95,5 +95,8 @@ class Config:
     # Set COOKIE_SECURE=0 hanya untuk uji lokal tanpa HTTPS.
     SESSION_COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
     PERMANENT_SESSION_LIFETIME = 1800  # detik (30 menit)
-    MAX_CONTENT_LENGTH = 1_000_000
+    MAX_CONTENT_LENGTH = 3_000_000
+    STORAGE_ACCOUNT_NAME = os.environ.get("STORAGE_ACCOUNT_NAME", "").strip()
+    STORAGE_PUBLIC_CONTAINER = os.environ.get("STORAGE_PUBLIC_CONTAINER", "product-images")
+    STORAGE_PRIVATE_CONTAINER = os.environ.get("STORAGE_PRIVATE_CONTAINER", "internal-docs")
     WTF_CSRF_TIME_LIMIT = 3600

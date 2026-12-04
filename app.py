@@ -1,4 +1,6 @@
 import base64
+import csv
+import datetime
 import hashlib
 import hmac
 import io
@@ -26,6 +28,7 @@ from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+import blob_storage
 import db
 from config import Config
 
@@ -657,6 +660,9 @@ def create_midtrans_snap(gateway_order_id, gross_amount, customer):
             "first_name": customer["name"][:50],
             "email": customer["email"][:255],
         },
+        "callbacks": {
+            "finish": url_for("orders", _external=True),
+        },
     }
     req = urllib.request.Request(
         snap_url,
@@ -932,6 +938,27 @@ def admin_products():
     return render_template("admin/products.html", rows=rows)
 
 
+
+def _handle_product_image_upload(image_url_fallback):
+    file_obj = request.files.get("image_file")
+    if not file_obj or not file_obj.filename:
+        return image_url_fallback, None
+    account = app.config.get("STORAGE_ACCOUNT_NAME", "")
+    if not account:
+        return image_url_fallback, "Penyimpanan Azure Blob belum dikonfigurasi."
+    try:
+        data, ext, ctype = blob_storage.validate_image_upload(file_obj)
+        blob_name = blob_storage.new_product_blob_name(ext)
+        uploaded_url = blob_storage.upload_blob(
+            account, app.config["STORAGE_PUBLIC_CONTAINER"], blob_name, data, ctype)
+        return uploaded_url, None
+    except ValueError as exc:
+        return image_url_fallback, str(exc)
+    except Exception:
+        app.logger.exception("gagal mengunggah gambar produk ke Blob")
+        return image_url_fallback, "Gagal mengunggah gambar ke Azure Blob Storage."
+
+
 @app.route("/admin/products/new", methods=["GET", "POST"])
 @admin_required
 def admin_product_new():
@@ -939,6 +966,11 @@ def admin_product_new():
     errors, data = [], {}
     if request.method == "POST":
         data, errors = parse_product_form(request.form)
+        uploaded_url, up_err = _handle_product_image_upload(data["image_url"])
+        if up_err:
+            errors.append(up_err)
+        else:
+            data["image_url"] = uploaded_url
         if not errors:
             row = db.execute(
                 "INSERT INTO products (category_id, name, description, price, stock, image_url) "
@@ -964,6 +996,11 @@ def admin_product_edit(pid):
     errors = []
     if request.method == "POST":
         data, errors = parse_product_form(request.form)
+        uploaded_url, up_err = _handle_product_image_upload(data["image_url"])
+        if up_err:
+            errors.append(up_err)
+        else:
+            data["image_url"] = uploaded_url
         if not errors:
             db.execute(
                 "UPDATE products SET category_id = %s, name = %s, description = %s, price = %s, "
@@ -1119,9 +1156,7 @@ def admin_order_status(oid):
     return redirect(url_for("admin_orders"))
 
 
-@app.get("/admin/report")
-@admin_required
-def admin_report():
+def _report_queries():
     daily = db.query(
         "SELECT to_char(created_at::date, 'YYYY-MM-DD') AS day, COUNT(*) AS orders, SUM(total) AS revenue "
         "FROM orders WHERE status <> 'dibatalkan' AND created_at >= now() - interval '30 days' "
@@ -1133,7 +1168,53 @@ def admin_report():
     totals = db.query(
         "SELECT COUNT(*) AS orders, COALESCE(SUM(total), 0) AS revenue FROM orders "
         "WHERE status <> 'dibatalkan'", one=True)
-    return render_template("admin/report.html", daily=daily, top=top, totals=totals)
+    return daily, top, totals
+
+
+def _csv_safe(val):
+    s = str(val)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
+@app.get("/admin/report")
+@admin_required
+def admin_report():
+    daily, top, totals = _report_queries()
+    return render_template("admin/report.html", daily=daily, top=top, totals=totals,
+                           sas_url=None, raw_blob_url=None)
+
+
+@app.post("/admin/report/export")
+@admin_required
+def admin_report_export():
+    daily, top, totals = _report_queries()
+    account = app.config.get("STORAGE_ACCOUNT_NAME", "")
+    if not account:
+        flash("Azure Blob Storage belum dikonfigurasi.", "warning")
+        return render_template("admin/report.html", daily=daily, top=top, totals=totals,
+                               sas_url=None, raw_blob_url=None), 503
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Tanggal", "Pesanan", "Pendapatan"])
+    for d in daily:
+        writer.writerow([_csv_safe(d["day"]), d["orders"], d["revenue"]])
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    blob_name = f"reports/laporan-{ts}-{secrets.token_hex(4)}.csv"
+    try:
+        raw_url = blob_storage.upload_blob(
+            account, app.config["STORAGE_PRIVATE_CONTAINER"], blob_name,
+            buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8")
+        sas_url = blob_storage.generate_blob_sas_url(
+            account, app.config["STORAGE_PRIVATE_CONTAINER"], blob_name, ttl_minutes=5)
+    except Exception:
+        app.logger.exception("gagal mengarsipkan laporan ke Blob privat")
+        flash("Gagal mengarsipkan laporan ke Blob privat.", "danger")
+        return render_template("admin/report.html", daily=daily, top=top, totals=totals,
+                               sas_url=None, raw_blob_url=None), 502
+    log_activity("report_exported_sas", blob_name)
+    flash("Laporan diarsipkan ke container privat. Tautan SAS berlaku 5 menit.", "success")
+    return render_template("admin/report.html", daily=daily, top=top, totals=totals,
+                           sas_url=sas_url, raw_blob_url=raw_url)
 
 
 @app.get("/admin/logs")

@@ -3,7 +3,7 @@
 {% block admin %}
 <h1 class="h3 mb-3">{{ 'Tambah produk' if is_new else 'Edit produk' }}</h1>
 {% if errors %}<div class="alert alert-danger"><ul class="mb-0">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
-<form method="post" class="card card-body col-lg-8">
+<form method="post" enctype="multipart/form-data" class="card card-body col-lg-8">
   {{ csrf() }}
   <div class="mb-3"><label class="form-label" for="name">Nama</label><input class="form-control" id="name" name="name" value="{{ product.get('name', '') }}" maxlength="200" required></div>
   <div class="mb-3"><label class="form-label" for="category_id">Kategori</label>
@@ -15,7 +15,8 @@
     <div class="col-sm-6"><label class="form-label" for="price">Harga (Rp)</label><input class="form-control" id="price" name="price" value="{{ product.get('price', '') }}" inputmode="decimal" required></div>
     <div class="col-sm-6"><label class="form-label" for="stock">Stok</label><input class="form-control" id="stock" name="stock" value="{{ product.get('stock', '') }}" inputmode="numeric" required></div>
   </div>
-  <div class="mb-3"><label class="form-label" for="image_url">URL gambar (https, opsional)</label><input class="form-control" id="image_url" name="image_url" value="{{ product.get('image_url', '') }}" maxlength="500"></div>
+  <div class="mb-3"><label class="form-label" for="image_file">Unggah gambar ke Azure Blob (JPG/PNG/WebP, maks 2 MB)</label><input class="form-control" id="image_file" name="image_file" type="file" accept="image/png,image/jpeg,image/webp"></div>
+  <div class="mb-3"><label class="form-label" for="image_url">Atau URL gambar (https, opsional)</label><input class="form-control" id="image_url" name="image_url" value="{{ product.get('image_url', '') }}" maxlength="500"></div>
   <div class="mb-3"><label class="form-label" for="description">Deskripsi</label><textarea class="form-control" id="description" name="description" rows="4" maxlength="5000">{{ product.get('description', '') }}</textarea></div>
   <div class="d-flex gap-2"><button class="btn btn-primary" type="submit">Simpan</button><a class="btn btn-outline-secondary" href="{{ url_for('admin_products') }}">Batal</a></div>
 </form>
