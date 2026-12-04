@@ -69,8 +69,7 @@ def log_activity(action, detail="", user_id=None):
     clean_action = str(action).replace("\n", " ").replace("\r", " ")[:100]
     clean_ip = str(request.remote_addr or "").replace("\n", " ").replace("\r", " ")[:64]
     clean_detail = str(detail).replace("\n", " ").replace("\r", " ")[:500]
-    app.logger.info("activity action=%s user=%s ip=%s detail=%s",
-                    clean_action, uid, clean_ip, clean_detail)
+    app.logger.info("activity action=%s ip=%s", clean_action, clean_ip)
     try:
         db.execute(
             "INSERT INTO activity_logs (user_id, action, detail, ip) VALUES (%s, %s, %s, %s)",
